@@ -30,7 +30,7 @@ int main(int argc, char *argv[]) {
 
     int c;
 
-    while((interactive) || ((c = getchar()) != EOF) ) {		
+    while((interactive) || ((c = getchar()) != EOF) ) {	//checks if end of file in batch mode	
         if (!interactive) ungetc(c, stdin);
 
         //if batch, skip $

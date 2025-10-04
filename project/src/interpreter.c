@@ -168,6 +168,7 @@ int source(char *script) {
 }
 
 int echo(char *var) {
+    //checks if variable
     if (*var == '$') {
         char* s = mem_get_value(var + 1);
         if (strcmp(s, "Variable does not exist") == 0) printf("\n");
@@ -214,6 +215,7 @@ int my_touch(char *filename) {
 }
 
 int my_ls() {
+    //use dir stream to get all files
     DIR *dirp = opendir(".");
     struct dirent *dp;
    
@@ -249,13 +251,13 @@ int my_cd(char *dirname) {
      if (chdir(dirname) == 0) return 0;
      else {
         printf("Bad command: my_cd\n");
-        //closedir(dirp);
         return 1;
      }
 }
 
 //HELPER FUNCTIONS
 
+//checks a string is fully alphanumeric
 int isalnum_str(char *s) {
     for (char* i = s; *s != '\0'; s++) {
         if (!isalnum(*s)) {
@@ -265,6 +267,7 @@ int isalnum_str(char *s) {
     return 1;
 }
 
+//for qsort
 int comp(const void *a, const void *b) {
     const char* ptra = (const char*) a;
     const char* ptrb = (const char*) b;
