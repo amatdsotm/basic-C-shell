@@ -7,7 +7,6 @@
 #include "shellmemory.h"
 
 int parseInput(char ui[]);
-
 // Start of everything
 int main(int argc, char *argv[]) {
     printf("Shell version 1.4 created December 2024\n");
@@ -27,6 +26,13 @@ int main(int argc, char *argv[]) {
     
     //init shell memory
     mem_init();
+
+    //init script memory
+    lines = (Script *) malloc(sizeof(Script));
+
+    //init ready queue
+    queue = (ReadyQueue *) malloc(sizeof(ReadyQueue));
+    queue->head = NULL;
 
     int c;
 

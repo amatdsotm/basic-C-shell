@@ -1,0 +1,43 @@
+#!/bin/bash
+
+test_case() {
+    local base="$1"
+    local input="${base}.txt"
+    local expected1="${base}_result.txt"
+    local expected2="${base}_result2.txt"
+    local tmp_output="tmp_output.txt"
+
+    echo -n "Running ${input}... "
+
+    ./mysh < "$input" > "$tmp_output" 2>/dev/null
+
+    # check first expected result
+    if diff -q "$tmp_output" "$expected1" >/dev/null 2>&1; then
+        echo "✅ passed (matched _result.txt)"
+        rm -f "$tmp_output"
+        return
+    fi
+
+    # check optional second expected result
+    if [[ -e "$expected2" ]] && diff -q "$tmp_output" "$expected2" >/dev/null 2>&1; then
+        echo "✅ passed (matched _result2.txt)"
+        rm -f "$tmp_output"
+        return
+    fi
+
+    echo "❌ failed"
+    #echo "---- Expected ----"
+    #cat "$expected1"
+    #[[ -e "$expected2" ]] && { echo "---- OR ----"; cat "$expected2"; }
+    #echo "---- Got ----"
+    #cat "$tmp_output"
+    #echo
+    rm -f "$tmp_output"
+}
+
+for f in *_result.txt; do
+    base="${f%_result.txt}"
+    if [[ -e "${base}.txt" ]]; then
+        test_case "$base"
+    fi
+done

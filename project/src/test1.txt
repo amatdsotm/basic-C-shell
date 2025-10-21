@@ -1,0 +1,3 @@
+echo hello
+set vim 45
+echo $vim

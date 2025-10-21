@@ -9,7 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-int MAX_ARGS_SIZE = 3;
+int MAX_ARGS_SIZE = 5;
 
 int badcommand() {
     printf("Unknown Command\n");
@@ -33,8 +33,12 @@ int my_mkdir(char *dirname);
 int my_touch(char *filename);
 int my_ls();
 int my_cd(char *dirname);
+int exec(char **policies, int n, char *policy);
 int isalnum_str(char *s);
-int comp(const void *a, const void *b);
+int comp_char(const void *a, const void *b);
+int comp_pcb(const void *a, const void *b);
+int read_script(char *script, int i);
+void scheduler(int policy, int n);
 
 // Interpret commands and their arguments
 int interpreter(char *command_args[], int args_size) {
@@ -101,6 +105,12 @@ int interpreter(char *command_args[], int args_size) {
             return badcommand();
         return my_cd(command_args[1]);
 
+    } else if (strcmp(command_args[0], "exec") == 0) {
+        if (!(args_size <= 5 && args_size >= 3)) {
+            return badcommand();
+        }
+        return exec(&command_args[1], args_size - 2, command_args[args_size - 1]);
+
     } else
         return badcommand();
 }
@@ -136,35 +146,22 @@ int set(char *var, char *value) {
     return 0;
 }
 
-
 int print(char *var) {
     printf("%s\n", mem_get_value(var));
     return 0;
 }
 
 int source(char *script) {
-    int errCode = 0;
-    char line[MAX_USER_INPUT];
-    FILE *p = fopen(script, "rt");      // the program is in a file
+    int i = read_script(script, 0);
 
-    if (p == NULL) {
+    if (i == -1) {
         return badcommandFileDoesNotExist();
     }
 
-    fgets(line, MAX_USER_INPUT - 1, p);
-    while (1) {
-        errCode = parseInput(line);     // which calls interpreter()
-        memset(line, 0, sizeof(line));
-
-        if (feof(p)) {
-            break;
-        }
-        fgets(line, MAX_USER_INPUT - 1, p);
-    }
-
-    fclose(p);
-
-    return errCode;
+    PCB *pcb = PCB_init(1, 0, i); 
+    add_to_queue(pcb);
+    scheduler(0, 0);
+    return 0;
 }
 
 int echo(char *var) {
@@ -238,7 +235,7 @@ int my_ls() {
     } while (dp != NULL);
 
     //sort the array of strings
-    qsort(dirs, i, sizeof dirs[0], comp);
+    qsort(dirs, i, sizeof dirs[0], comp_pcb);
 
     //print out strings in order
     for (int j = 0; j < i; j++) {
@@ -255,6 +252,58 @@ int my_cd(char *dirname) {
      }
 }
 
+int exec(char **scripts, int n, char *policy) {
+    if (strcmp(policy, "FCFS") == 0 || strcmp(policy, "SJF") == 0 || strcmp(policy, "RR") == 0 || strcmp(policy, "RR30") == 0 || strcmp(policy, "AGING") == 0)  {
+
+        PCB *pcbs[n];
+        int start = 0;
+        int stop;
+        PCB *pcb;
+
+        for (int i = 0; i < n; i++) {
+
+            stop = read_script (scripts[i], start);
+
+            if (stop == -1) { //if file does not exist
+                while (queue->head != NULL) {
+                    pcb = remove_from_queue();
+                    clean(pcb);
+                }
+                return badcommandFileDoesNotExist();
+            }
+
+            pcb = PCB_init(i, start, stop - start);
+            pcbs[i] = pcb;
+            start = stop; 
+        }
+
+        if (strcmp(policy, "SJF") == 0 || strcmp(policy, "AGING") == 0) { //if SJF or AGING, sort queue by length first
+            qsort(pcbs, n, sizeof(PCB *), comp_pcb);
+        }
+
+        for (int i = 0; i < n; i++) {
+            add_to_queue(pcbs[i]);
+        }
+
+        if (strcmp(policy, "RR") == 0) {
+            scheduler(1, 2);
+        }
+        else if (strcmp(policy, "RR30") == 0) {
+            scheduler(1, 30);
+        }
+        else if (strcmp(policy, "AGING") == 0) {
+            scheduler(2, 0);
+        }
+        else {
+            scheduler(0, 0);
+        }
+    }
+
+    else {
+        return badcommand();
+    }
+}
+
 //HELPER FUNCTIONS
 
 //checks a string is fully alphanumeric
@@ -267,9 +316,106 @@ int isalnum_str(char *s) {
     return 1;
 }
 
-//for qsort
-int comp(const void *a, const void *b) {
+//for qsort in my_ls
+int comp_char(const void *a, const void *b) {
     const char* ptra = (const char*) a;
     const char* ptrb = (const char*) b;
     return strcmp(ptra, ptrb);
+}
+
+//for qsort in SJF
+int comp_pcb(const void *a, const void *b) {
+    const PCB *pcba = *(const PCB **)a;
+    const PCB *pcbb = *(const PCB **)b;
+    return (pcba->len - pcbb->len);
+}
+
+
+int read_script (char *script, int i) {
+    char line[MAX_USER_INPUT];
+    FILE *p = fopen(script, "rt");      // the program is in a file
+
+    if (p == NULL) {
+        return -1;
+    }
+
+    fgets(line, MAX_USER_INPUT - 1, p);
+   
+    while (1) {
+        //errCode = parseInput(line);     // which calls interpreter()
+        strcpy(lines->line[i], line);
+        memset(line, 0, sizeof(line));
+        i++;
+
+        if (feof(p)) {
+            break;
+        }
+        fgets(line, MAX_USER_INPUT - 1, p);
+    }
+    fclose(p);
+
+    return i;
+}
+
+void scheduler (int policy, int n) { //only need n if running policy 1
+    PCB *ptr;
+    if (policy == 0) { //run in order of queue
+        while (queue->head != NULL) {
+            run_PCB(queue->head->len);
+            ptr = remove_from_queue();
+            clean(ptr);
+        }    
+    }
+    else if (policy == 1) { //switch jobs every n lines
+        // PCB *prev = NULL;
+        int x;
+
+        while (queue->head != NULL) { 
+            //edited solution
+            x = run_PCB(n);
+   
+            if (x == -1) { // process finished
+                printf("done process %d\n", queue->head->PID);
+                ptr = remove_from_queue();
+                clean(ptr);
+            }
+            else {
+                ptr = queue->head;
+                queue->head = queue->head->next;
+                add_to_queue(ptr);
+            }
+        }
+    }
+    else if (policy == 2) { //age every line
+        int x;
+        PCB* cur;
+
+        while (queue->head != NULL) {
+            x = run_PCB(1);
+            cur = remove_from_queue();
+            ptr = queue->head;
+
+            while (ptr != NULL) { //age all jobs in queue
+                if (ptr->jls > 0) {
+                    ptr->jls--;
+                }
+                ptr = ptr->next;
+            }
+            if (x == -1) {
+                clean(cur);
+            }
+            else { //insert cur back in  
+                ptr = queue->head;
+                while (ptr != NULL && ptr->next != NULL) { 
+                    if (cur->jls < ptr->next->jls) {
+                        break;
+                    }
+                    ptr = ptr->next;
+                }
+
+                insert_in_queue(cur, ptr);
+            }   
+           
+        }
+    }
 }

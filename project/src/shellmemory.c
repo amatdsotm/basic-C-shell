@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "shellmemory.h"
+#include "shell.h"
 
 struct memory_struct {
     char *var;
@@ -9,6 +10,77 @@ struct memory_struct {
 };
 
 struct memory_struct shellmemory[MEM_SIZE];
+Script *lines;
+ReadyQueue *queue;
+
+//add PCB to queue
+
+PCB *PCB_init(int pid, int start, int len) {
+    PCB *pcb = (PCB *) malloc(sizeof(PCB));
+    pcb->PID = pid;
+    pcb->start = start;
+    pcb->len = len;
+    pcb->jls = len;
+    pcb->index = 0;
+    pcb->next = NULL;
+}
+
+void add_to_queue(PCB *pcb) {
+    if (queue->head == NULL) {
+        queue->head = pcb;
+        queue->tail = pcb;
+    }
+    else {
+        queue->tail->next = pcb;
+        queue->tail = pcb;
+    }
+    queue->tail->next = NULL;
+}
+
+PCB *remove_from_queue() {
+
+    PCB *pcb = queue->head;
+
+    if (pcb == NULL) return NULL; //if empty
+    queue->head = pcb->next;
+    if (queue->head == NULL) queue->tail == NULL;
+    
+    return pcb;
+}
+
+void insert_in_queue(PCB *pcb, PCB *pos) { //inserts pcb in position after ptr.
+    
+    if (pos == NULL || pos->next == NULL) { //if tail
+        return add_to_queue(pcb);
+    }
+    else {
+        pcb->next = pos->next;
+        pos->next = pcb;
+    }
+}
+
+void clean(PCB *pcb) {
+    //remove from Script lines
+    pcb->index = 0;
+    while (pcb->index < pcb->len) {
+        memset((lines->line[pcb->start + pcb->index]), 0, 100);
+        pcb->index++;
+    }
+    free(pcb);
+}
+
+int run_PCB (int n) { //reads next n lines of start of queue, or until end. returns -1 if pcb finished
+    PCB *pcb = queue->head;
+    int i = 0;
+    while (i < n) {
+        if (pcb->index >= pcb->len) return -1;
+        //printf("executing process %d line %d of %d\n", pcb->PID, pcb->index, pcb->len);
+        parseInput(lines->line[pcb->start + pcb->index]);
+        pcb->index++;
+        i++;
+    }
+    return 0;
+}
 
 // Helper functions
 int match(char *model, char *var) {
