@@ -14,7 +14,7 @@ struct queue *q = NULL;
 void print_result(const char *test_name, int passed) {
     if (passed) {
         printf("[PASS] %s\n", test_name);
-        score += 80;
+        score += 8;
     } else {
         printf("[FAIL] %s\n", test_name);
     }
