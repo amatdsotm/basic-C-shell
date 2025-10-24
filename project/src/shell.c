@@ -9,7 +9,7 @@
 int parseInput(char ui[]);
 // Start of everything
 int main(int argc, char *argv[]) {
-    printf("Shell version 1.4 created December 2024\n");
+    printf("Shell version 1.4 created December 2024\n\n");
 
     //checks if batch
     int fd = STDIN_FILENO;
@@ -44,15 +44,15 @@ int main(int argc, char *argv[]) {
        
         // here you should check the unistd library 
         // so that you can find a way to not display $ in the batch mode
-        fgets(userInput, MAX_USER_INPUT-1, stdin);
+        fgets(userInput, MAX_USER_INPUT - 1, stdin);
 
         //parse into several commands if needed
         char delimiter[] = ";";
         char* token;
         token = strtok(userInput, delimiter);
 
-        while (token) {
-            errorCode = parseInput(token);
+        while (token) { //parse each of these commands and run them
+            errorCode = parseInput(token); 
             token = strtok(NULL, delimiter);
         }
 
@@ -70,22 +70,31 @@ int wordEnding(char c) {
 }
 
 int parseInput(char inp[]) {
+
+    //parses input into array of words delimited by spaces
+    //then passes it to interpreter to run the commands
     char tmp[200], *words[100];                            
     int ix = 0, w = 0;
     int wordlen;
     int errorCode;
+
     for (ix = 0; inp[ix] == ' ' && ix < 1000; ix++); // skip white spaces
     while (inp[ix] != '\n' && inp[ix] != '\0' && ix < 1000) {
-        // extract a word
+        // extract a word and store it in tmp
         for (wordlen = 0; !wordEnding(inp[ix]) && ix < 1000; ix++, wordlen++) {
             tmp[wordlen] = inp[ix];                        
         }
-        tmp[wordlen] = '\0';
-        words[w] = strdup(tmp);
+        tmp[wordlen] = '\0'; //terminate word
+        words[w] = strdup(tmp); //allocate memory for that word and store it in words
         w++;
         if (inp[ix] == '\0') break;
         ix++; 
     }
+    //once array of parsed words has been created, pass to interpreter (like argv argc)
     errorCode = interpreter(words, w);
+
+    for (int i = 0; i < w; i++) { //after interpretation, free memory
+        free(words[i]);
+    }
     return errorCode;
 }
