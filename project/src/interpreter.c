@@ -33,11 +33,12 @@ int my_mkdir(char *dirname);
 int my_touch(char *filename);
 int my_ls();
 int my_cd(char *dirname);
-int exec(char **policies, int n, char *policy);
+int exec(char **policies, int n, char *policy, int background);
 int isalnum_str(char *s);
 int comp_char(const void *a, const void *b);
 int comp_pcb(const void *a, const void *b);
 int read_script(char *script, int i);
+int load_scripts (char **scripts, int n, PCB **pcbs, int background); 
 void scheduler(int policy, int n);
 
 // Interpret commands and their arguments
@@ -114,7 +115,7 @@ int interpreter(char *command_args[], int args_size) {
 
     } else if (strcmp(command_args[0], "exec") == 0) {
         //exec
-        if (strcmp(command_args[args_size - 1], "#" == 0)) { //background mode
+        if (strcmp(command_args[args_size - 1], "#" ) == 0) { //background mode
             if (!(args_size <= 6 && args_size >= 4)) { 
                 return badcommand();
             }
@@ -269,7 +270,7 @@ int my_ls() {
     } while (dp != NULL);
 
     //sort the array of strings
-    qsort(dirs, i, sizeof dirs[0], comp_pcb);
+    qsort(dirs, i, sizeof dirs[0], comp_char);
 
     //print out strings in order
     for (int j = 0; j < i; j++) {
@@ -287,58 +288,72 @@ int my_cd(char *dirname) {
     }
 }
 
-int exec(char **scripts, int n, char *policy) {
-    //check it is a valid policy
-    if (strcmp(policy, "FCFS") == 0 || strcmp(policy, "SJF") == 0 || strcmp(policy, "RR") == 0 || strcmp(policy, "RR30") == 0 || strcmp(policy, "AGING") == 0)  {
-
-        PCB *pcbs[n]; 
-        int start = 0;
-        int stop;
-        PCB *pcb;
-
-        //go through scripts and read them into Script, then initialize PCBs for each script
-        for (int i = 0; i < n; i++) {
-
-            stop = read_script(scripts[i], start);
-
-            if (stop == -1) { //if file does not exist, clean up ReadyQueue and return error message
-                while (queue->head != NULL) {
-                    pcb = remove_from_queue();
-                    clean(pcb);
-                }
-                return badcommandFileDoesNotExist();
-            }
-
-            pcb = PCB_init(i, start, stop - start);
-            pcbs[i] = pcb;
-            start = stop; 
-        }
-
-        if (strcmp(policy, "SJF") == 0 || strcmp(policy, "AGING") == 0) { //if SJF or AGING, sort queue by length first
-            qsort(pcbs, n, sizeof(PCB *), comp_pcb);
-        }
-
-        for (int i = 0; i < n; i++) { //add pcbs to ReadyQueue
-            add_to_queue(pcbs[i]);
-        }
-
-        if (strcmp(policy, "RR") == 0) { //If RR run it using a round robin policy (1) every 2 seconds (2)
-            scheduler(1, 2);
-        }
-        else if (strcmp(policy, "RR30") == 0) { //If RR30 run it using a round robin policy (1) every 30 seconds (30)
-            scheduler(1, 30);
-        }
-        else if (strcmp(policy, "AGING") == 0) { //If aging run it using an aging policy (2) (second arg irrelevant)
-            scheduler(2, 0);
-        }
-        else { //If SJF or FCFS run it in order it was added to queue (0) (Second arg irrelevant)
-            scheduler(0, 0);
-        }
+int exec(char **scripts, int n, char *policy, int background) {
+    PCB **pcbs;
+    int start;
+    if (background) {
+        pcbs = malloc((n + 1) * sizeof(PCB *)); //extra spot for bash
+    }
+    else {
+        pcbs = malloc(n * sizeof(PCB *));
     }
 
+    if (background) start = load_scripts(scripts, n, pcbs, 1);
+    else start = load_scripts(scripts, n, pcbs, 0);
+
+    if (start == -1) {
+        free(pcbs);
+        return badcommandFileDoesNotExist();
+    }
+
+    if (background == 1) { //if background mode
+        //take the rest of script input and turn it into a pcb
+        char line[MAX_USER_INPUT];
+        fgets(line, MAX_USER_INPUT - 1, stdin);
+        int stop = start;
+   
+        while (1) {
+            strcpy(lines->line[stop], line); //copy each line into lines
+            memset(line, 0, sizeof(line)); //reset line to read in more memory
+            stop++;
+
+            if (feof(stdin)) {
+                break;
+            }
+            fgets(line, MAX_USER_INPUT - 1, stdin);
+        }
+        PCB *pcb = PCB_init(0, start, stop - start); //add pcb to list
+        pcbs[0] = pcb;
+        n++;
+
+    }
+
+    if (strcmp(policy, "SJF") == 0 || strcmp(policy, "AGING") == 0) { //if SJF or AGING, sort queue by length first
+        qsort(pcbs, n, sizeof(PCB *), comp_pcb);
+    }
+
+    for (int i = 0; i < n; i++) { //add pcbs to ReadyQueue
+        add_to_queue(pcbs[i]);
+    }
+
+    //now that queue is ready, run the programs accordingly
+    if (strcmp(policy, "RR") == 0) { //If RR run it using a round robin policy (1) every 2 seconds (2)
+        scheduler(1, 2);
+    }
+    else if (strcmp(policy, "RR30") == 0) { //If RR30 run it using a round robin policy (1) every 30 seconds (30)
+        scheduler(1, 30);
+    }
+    else if (strcmp(policy, "AGING") == 0) { //If aging run it using an aging policy (2) (second arg irrelevant)
+        scheduler(2, 0);
+    }
+    else if (strcmp(policy, "FCFS") == 0 || strcmp(policy, "SJF") == 0) { //If SJF or FCFS run it in order it was added to queue (0) (Second arg irrelevant)
+        scheduler(0, 0);
+    }
     else {
+        free(pcbs);
         return badcommand();
     }
+    free(pcbs);
 }
 
 //HELPER FUNCTIONS
@@ -367,7 +382,7 @@ int comp_pcb(const void *a, const void *b) { //compare based on which has shorte
     return (pcba->len - pcbb->len);
 }
 
-//Read file and put each line into Script lines, and return length of the script
+//Read file and put each line into Script lines starting at i, and return end index of the script
 int read_script (char *script, int i) { 
     char line[MAX_USER_INPUT];
     FILE *p = fopen(script, "rt");      // the program is in a file
@@ -390,7 +405,44 @@ int read_script (char *script, int i) {
     }
     fclose(p);
 
-    return i; //return length of script
+    return i; //return end index of script
+}
+
+//given n scripts, load them into pcbs. return ending index. if background, leave empty space at front
+int load_scripts (char **scripts, int n, PCB **pcbs, int background) {
+    int start = 0;
+    int stop;
+    PCB *pcb;
+
+    //go through scripts and read them into Script, then initialize PCBs for each script
+    
+    //give extra spot at front for background
+    int j = 0;
+
+    for (int i = j; i < n; i++) {
+
+        stop = read_script(scripts[i], start);
+
+        if (stop == -1) { //if file does not exist, clean up ReadyQueue and return error message
+            while (queue->head != NULL) {
+                pcb = remove_from_queue();
+                clean(pcb);
+            }
+            return -1;
+        }
+
+        if (background) { //keep extra space
+            pcb = PCB_init(i + 1, start, stop - start);
+            pcbs[i + 1] = pcb;
+        }
+        else {
+            pcb = PCB_init(i, start, stop - start);
+            pcbs[i] = pcb;
+        }
+        
+        start = stop; 
+    }
+    return stop;
 }
 
 //only need n if running policy 1. Runs the scripts in the ready queue according to policy:
