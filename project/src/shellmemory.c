@@ -4,26 +4,22 @@
 #include "shellmemory.h"
 #include "shell.h"
 
-struct memory_struct { //every slot in shell memory as a variable with an associated value
-    char *var;
-    char *value;
-};
-
-struct memory_struct shellmemory[MEM_SIZE];
-Script *lines;
 ReadyQueue *queue;
-
+FrameStore *framestore;
+VarStore *varstore;
 //PCB FUNCTIONS
 
 //Initialize PCB. When done with PCB, should run clean() after
-PCB *PCB_init(int pid, int start, int len) {
+PCB *PCB_init(int pid, int len, char *filename, int *pagetable) {
     PCB *pcb = (PCB *) malloc(sizeof(PCB)); 
     pcb->PID = pid; //PID number
-    pcb->start = start; //index in Script where it starts
     pcb->len = len; //length of program
     pcb->jls = len; //job length score
     pcb->index = 0; //program counter
     pcb->next = NULL; //next in ReadyQueue
+    pcb->filename = strdup(filename); //name of the process
+    pcb->pagetable = pagetable;
+    pcb->page_fault = 0;
 }
 
 //add pcb to ReadyQueue
@@ -69,30 +65,190 @@ void insert_in_queue(PCB *pcb, PCB *pos) {
 
 //given a pcb, removes it from Script lines and frees allocated memory
 void clean(PCB *pcb) { 
-    pcb->index = 0;
-    while (pcb->index < pcb->len) {
-        memset((lines->line[pcb->start + pcb->index]), 0, 100);
-        pcb->index++;
+    //check no other pcbs in queue need process
+    int needed = 0;
+    int index;
+    for (PCB *ptr = queue->head; ptr != NULL; ptr = ptr->next) {
+        if (strcmp(ptr->filename, pcb->filename) == 0) {
+            needed = 1;
+            break; 
+        }
+    }
+    //remove script lines
+    if (!needed) {
+        free(pcb->filename);
+        free(pcb->pagetable);
     }
     free(pcb);
 }
 
-//reads next n lines of start of queue, or until end. returns -1 if pcb finished
-int run_PCB (int n) { 
-    PCB *pcb = queue->head;
-    int i = 0;
+//reads next n lines of start of queue, or until end
+//removes PCB from start of queue and returns it, unless finished in which case returns NULL (and cleans pcb)
 
-    while (i < n) { //for next n lines
-        if (pcb->index >= pcb->len) return -1; //if pcb finished
+PCB *run_PCB (int n) { 
+    PCB *pcb = remove_from_queue();
+    int index;
+    int page;
+    int shift;
 
-        parseInput(lines->line[pcb->start + pcb->index]); //run line i
+    for (int i = 0; i < n; i++) { //for next n lines
+        if (pcb->index >= pcb->len) { //if pcb finished
+            clean(pcb);
+            return NULL;
+        }
+        //if index points to invalid entry in pagetable, it is a pagefault
+        if (pcb->pagetable[pcb->index/framestore->frame_size] == -1) {
+            pcb->page_fault = 1; //signal pagefault
+            return pcb;
+        }
+        //get index with pagetable
+        page = pcb->pagetable[pcb->index/framestore->frame_size];
+        shift = pcb->index % framestore->frame_size;
+        index = page * framestore->frame_size + shift;
+        runInput(framestore->lines[index]); //run input
 
+        if (shift == 0) update_MRU(page);//update LRU
         pcb->index++;
-        i++;
-
     }
-    if (pcb->index >= pcb->len) return -1; //check if its done
-    else return 0;
+    if (pcb->index >= pcb->len) { //check if its done
+        clean(pcb);
+        return NULL;
+    }
+    else return pcb;
+}
+
+//LRU FUNCTIONS
+int get_LRU() { //get least recently used page
+    if (framestore->lru->tail == NULL) return -1;
+    UNode *node = framestore->lru->tail; //get tail
+    int page = node->page;
+
+    framestore->lru->tail = framestore->lru->tail->prev; //make prev in line new tail
+    if (framestore->lru->tail != NULL) {
+        framestore->lru->tail->next = NULL;
+    }
+    else {
+        framestore->lru->head = NULL; //if now empty, update head
+    }
+
+    free(node);
+    return page;
+}
+
+void add_MRU(int page) { //add most recently used page
+    UNode *node = (UNode *) malloc(sizeof(UNode));
+    node->page = page;
+    node->prev = NULL;
+    node->next = framestore->lru->head;
+
+    framestore->lru->head = node;
+    if (node->next != NULL) { //not adding to empty list
+        node->next->prev = node;
+    }
+    else {
+        framestore->lru->tail = node;
+    }
+    
+}
+
+void update_MRU(int page) { //make a page the most recently used
+    UNode *ptr = framestore->lru->head;
+    while (ptr != NULL) {
+        if (ptr->page == page) { //found page
+            if (ptr == framestore->lru->head) break; //if head, nothing to do
+            else if (ptr == framestore->lru->tail) { //if tail, need to update tail
+                framestore->lru->tail = ptr->prev;
+                framestore->lru->tail->next = NULL;
+            }
+            else { //in the middle, need to update surrounding nodes
+                ptr->prev->next = ptr->next;
+                ptr->next->prev = ptr->prev;
+            }
+            ptr->prev = NULL;
+            ptr->next = framestore->lru->head;
+            ptr->next->prev = ptr;
+            framestore->lru->head = ptr;
+        }
+        ptr = ptr->next;
+    }
+    return;
+}
+
+//PAGE FUNCTIONS
+
+//load a page at pagenumber from pcb starting from index
+//return 0 upon success
+int get_page(PCB *pcb, int index, int pagenumber) {
+    FILE *p = fopen(pcb->filename, "rt");
+    char line[MAX_LINE_SIZE];
+
+    if (p == NULL) { //file does not exist
+        return 1;
+    }
+    fgets(line, MAX_LINE_SIZE - 1, p);
+    for (int i = 0; i < index; i++) { //read all lines before to get to next line to read in
+        if (feof(p)) { //reached end of file before we could get to index
+            fclose(p);
+            return 2;
+        }
+        memset(line, 0, sizeof(line)); //reset line to read in more memory
+        fgets(line, MAX_LINE_SIZE - 1, p); //get next line
+    }
+
+    pcb->pagetable[index/framestore->frame_size] = pagenumber;
+    framestore->ownership[pagenumber] = pcb;
+
+    for (int i = 0; i < framestore->frame_size; i++) { //now can read page in
+        strcpy(framestore->lines[pagenumber * framestore->frame_size + i], line);
+        if (feof(p)) {
+            break;
+        }
+        memset(line, 0, sizeof(line)); //reset line to read in more memory
+        fgets(line, MAX_LINE_SIZE - 1, p); //get next line
+    }
+    fclose(p);
+    return 0;
+}
+
+//clear out page at pagenumber, updating necessary pagetables and ownership
+void evict_page(int pagenumber) {
+    char *line;
+    //update pagetable of corresponding pcb
+    PCB *pcb = framestore->ownership[pagenumber];
+    for (int i = 0; i < PAGE_TABLE_SIZE; i++) {
+        if (pcb->pagetable[i] == pagenumber) {
+            pcb->pagetable[i] = -1;
+            break;
+        }
+    }
+    framestore->ownership[pagenumber] = NULL;
+
+    printf(" Victim page contents:\n\n");
+    for (int i = 0; i < framestore->frame_size; i++) { //now can read page in
+        line = framestore->lines[pagenumber * framestore->frame_size + i];
+        printf("%s", line);
+        if (strchr(line, '\n') == NULL) printf("\n");
+        memset(line, 0, MAX_LINE_SIZE);
+    }
+    printf("\nEnd of victim page contents.\n");
+}
+
+//reads in next page of pcb, evicting pages as necessary
+void page_fault(PCB *pcb) {
+    printf("Page fault!");
+    for (int i = 0; i < framestore->frame_n; i++) { //look for free page!
+        if (framestore->ownership[i] == NULL) {
+            get_page(pcb, pcb->index, i);
+            printf("\n");
+            return;
+        }
+    }
+    //if no free pages, need to evict
+    int page = get_LRU();
+    evict_page(page);
+    get_page(pcb, pcb->index, page);
+    pcb->page_fault = 0; 
+    return;
 }
 
 // Helper functions
@@ -105,14 +261,34 @@ int match(char *model, char *var) { //checks if every character matches between 
         return 1;
     } else return 0;
 }
-
 // Shell memory functions
 
-void mem_init(){ //ensures every slot in shell memory is initialized to none
-    int i;
-    for (i = 0; i < MEM_SIZE; i++){		
-        shellmemory[i].var   = "none";
-        shellmemory[i].value = "none";
+void framestore_init() {
+    framestore = (FrameStore *) malloc(sizeof(FrameStore));
+    framestore->frame_size = 3;
+    framestore->frame_n = FRAMESIZE/3;
+    framestore->lines_n = FRAMESIZE;
+    framestore->lines = malloc(framestore->lines_n * sizeof(char *));
+    for (int i = 0; i < framestore->lines_n; i++) {
+        framestore->lines[i] = malloc(MAX_LINE_SIZE);
+    }
+    framestore->ownership = malloc(framestore->frame_n * sizeof(PCB *));
+    for (int i = 0; i < framestore->frame_n; i++) {
+        framestore->ownership[i] = NULL;
+    }
+    framestore->lru = (LRU *) malloc(sizeof(LRU));
+    framestore->lru->head = NULL;
+    framestore->lru->tail = NULL;
+
+}
+
+void varstore_init(){ //ensures every slot in shell memory is initialized to none
+    varstore = (VarStore *) malloc(sizeof(VarStore));
+    varstore->var_mem_size = VARMEMSIZE;
+
+     for (int i = 0; i < VARMEMSIZE; i++) {
+        varstore->memory[i].var   = "none";
+        varstore->memory[i].value = "none";
     }
 }
 
@@ -121,19 +297,19 @@ void mem_set_value(char *var_in, char *value_in) { //Given a var and value, writ
     int i;
 
     //Overwriting existing variable if it exists
-    for (i = 0; i < MEM_SIZE; i++){
-        if (strcmp(shellmemory[i].var, var_in) == 0){ //check if var in shell memory matches
-            free(shellmemory[i].value);
-            shellmemory[i].value = strdup(value_in);
+    for (i = 0; i < VARMEMSIZE; i++){
+        if (strcmp(varstore->memory[i].var, var_in) == 0){ //check if var in shell memory matches
+            free(varstore->memory[i].value);
+            varstore->memory[i].value = strdup(value_in);
             return;
         } 
     }
 
     //Value does not exist, need to find a free spot.
-    for (i = 0; i < MEM_SIZE; i++){
-        if (strcmp(shellmemory[i].var, "none") == 0){ 
-            shellmemory[i].var   = strdup(var_in);
-            shellmemory[i].value = strdup(value_in);
+    for (i = 0; i < VARMEMSIZE; i++){
+        if (strcmp(varstore->memory[i].var, "none") == 0){ 
+            varstore->memory[i].var   = strdup(var_in);
+            varstore->memory[i].value = strdup(value_in);
             return;
         } 
     }
@@ -148,8 +324,8 @@ char *mem_get_value(char *var_in) {
     int i;
 
     for (i = 0; i < MEM_SIZE; i++){ //looks through all of memory for match with var and var_in
-        if (strcmp(shellmemory[i].var, var_in) == 0){
-            return strdup(shellmemory[i].value);
+        if (strcmp(varstore->memory[i].var, var_in) == 0){
+            return strdup(varstore->memory[i].value);
         } 
     }
     return "Variable does not exist";

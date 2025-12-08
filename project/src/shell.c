@@ -6,11 +6,12 @@
 #include "interpreter.h"
 #include "shellmemory.h"
 
+int runInput(char ui[]);
 int parseInput(char ui[]);
+
 // Start of everything
 int main(int argc, char *argv[]) {
-    printf("Shell version 1.4 created December 2024\n\n");
-
+    printf("Frame Store Size = %d; Variable Store Size = %d\n", FRAMESIZE, VARMEMSIZE);
     //checks if batch
     int fd = STDIN_FILENO;
     int interactive = isatty(fd);
@@ -23,16 +24,14 @@ int main(int argc, char *argv[]) {
     for (int i = 0; i < MAX_USER_INPUT; i++) {
         userInput[i] = '\0';
     }
-    
-    //init shell memory
-    mem_init();
-
-    //init script memory
-    lines = (Script *) malloc(sizeof(Script));
 
     //init ready queue
     queue = (ReadyQueue *) malloc(sizeof(ReadyQueue));
     queue->head = NULL;
+    //init framestore
+    framestore_init();
+    //init varstore
+    varstore_init();
 
     int c;
 
@@ -45,16 +44,9 @@ int main(int argc, char *argv[]) {
         // here you should check the unistd library 
         // so that you can find a way to not display $ in the batch mode
         fgets(userInput, MAX_USER_INPUT - 1, stdin);
-
-        //parse into several commands if needed
-        char delimiter[] = ";";
-        char* token;
-        token = strtok(userInput, delimiter);
-
-        while (token) { //parse each of these commands and run them
-            errorCode = parseInput(token); 
-            token = strtok(NULL, delimiter);
-        }
+        char *copy = strdup(userInput);
+        errorCode = runInput(copy);
+        free(copy); 
 
         if (errorCode == -1) exit(99);	// ignore all other errors
         memset(userInput, 0, sizeof(userInput));
@@ -67,6 +59,19 @@ int wordEnding(char c) {
     // You may want to add ';' to this at some point,
     // or you may want to find a different way to implement chains.
     return c == '\0' || c == '\n' || c == ' ';
+}
+
+int runInput(char inp[]) { //parses input into commands delimited by spaces then runs them using parse input
+    const char *delim = ";";
+    char *tok;
+    int errorCode;
+
+    tok = strtok(inp, delim);
+    parseInput(tok);
+    while ((tok = strtok(NULL, delim)) != NULL) {
+        errorCode = parseInput(tok); 
+    }
+    return errorCode;
 }
 
 int parseInput(char inp[]) {

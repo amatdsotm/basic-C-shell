@@ -37,9 +37,10 @@ int exec(char **policies, int n, char *policy, int background);
 int isalnum_str(char *s);
 int comp_char(const void *a, const void *b);
 int comp_pcb(const void *a, const void *b);
-int read_script(char *script, int i);
+PCB *read_script(char *script, int pid);
 int load_scripts (char **scripts, int n, PCB **pcbs, int background); 
 void scheduler(int policy, int n);
+int min(int a, int b);
 
 // Interpret commands and their arguments
 int interpreter(char *command_args[], int args_size) {
@@ -119,7 +120,7 @@ int interpreter(char *command_args[], int args_size) {
             if (!(args_size <= 6 && args_size >= 4)) { 
                 return badcommand();
             }
-            return exec(&command_args[1], args_size -3, command_args[args_size - 2], 1);
+            return exec(&command_args[1], args_size - 3, command_args[args_size - 2], 1);
         }
         else if (!(args_size <= 5 && args_size >= 3)) { //not background mode
             return badcommand();
@@ -127,8 +128,13 @@ int interpreter(char *command_args[], int args_size) {
         //pass array of scripts [1:args_size - 2], number of scripts, and policy
         return exec(&command_args[1], args_size - 2, command_args[args_size - 1], 0);
 
-    } else
+    } else {
+        printf("this is the issue");
+        if (args_size > 0) printf("%s", command_args[0]);
+        else printf("mt");
         return badcommand();
+    }
+        
 }
 
 int help() {
@@ -154,8 +160,16 @@ int quit() {
     printf("Bye!\n");
 
     //free memory- not really necessary but good practice
-    free(lines);
     free(queue);
+    for (int i = 0; i < framestore->lines_n; i++) {
+        free(framestore->lines[i]);
+    }
+    free(framestore->lines);
+    free(framestore->ownership);
+    free(framestore);
+
+    free(varstore);
+
     exit(0);
 }
 
@@ -181,14 +195,13 @@ int print(char *var) {
 }
 
 int source(char *script) {
-    int i = read_script(script, 0);
+    PCB* pcb = read_script(script, 0); //create new PCB
 
-    if (i == -1) {
+    if (pcb == NULL) {
         return badcommandFileDoesNotExist();
     }
 
-    //create a new PCB with lines of script, add to queue and run scheduler (FCFS) to execute it
-    PCB *pcb = PCB_init(1, 0, i); 
+    //add to queue and run scheduler (FCFS) to execute it
     add_to_queue(pcb);
     scheduler(0, 0);
     return 0;
@@ -289,43 +302,17 @@ int my_cd(char *dirname) {
 }
 
 int exec(char **scripts, int n, char *policy, int background) {
+    if (!(strcmp(policy, "SJF") == 0 || strcmp(policy, "AGING") == 0 || strcmp(policy, "RR") == 0 || strcmp(policy, "RR30") == 0 || strcmp(policy, "FCFS") == 0)) {
+        return badcommand();
+    }
     PCB **pcbs;
     int start;
-    if (background) {
-        pcbs = malloc((n + 1) * sizeof(PCB *)); //extra spot for bash
-    }
-    else {
-        pcbs = malloc(n * sizeof(PCB *));
-    }
+    pcbs = malloc(n * sizeof(PCB *));
+    int status = load_scripts(scripts, n, pcbs, 0);
 
-    if (background) start = load_scripts(scripts, n, pcbs, 1);
-    else start = load_scripts(scripts, n, pcbs, 0);
-
-    if (start == -1) {
+    if (status == -1) {
         free(pcbs);
         return badcommandFileDoesNotExist();
-    }
-
-    if (background == 1) { //if background mode
-        //take the rest of script input and turn it into a pcb
-        char line[MAX_USER_INPUT];
-        fgets(line, MAX_USER_INPUT - 1, stdin);
-        int stop = start;
-   
-        while (1) {
-            strcpy(lines->line[stop], line); //copy each line into lines
-            memset(line, 0, sizeof(line)); //reset line to read in more memory
-            stop++;
-
-            if (feof(stdin)) {
-                break;
-            }
-            fgets(line, MAX_USER_INPUT - 1, stdin);
-        }
-        PCB *pcb = PCB_init(0, start, stop - start); //add pcb to list
-        pcbs[0] = pcb;
-        n++;
-
     }
 
     if (strcmp(policy, "SJF") == 0 || strcmp(policy, "AGING") == 0) { //if SJF or AGING, sort queue by length first
@@ -379,70 +366,75 @@ int comp_char(const void *a, const void *b) {
 int comp_pcb(const void *a, const void *b) { //compare based on which has shorter length
     const PCB *pcba = *(const PCB **)a;
     const PCB *pcbb = *(const PCB **)b;
-    return (pcba->len - pcbb->len);
+    return (pcba->len - pcbb->len)
+    ;
 }
 
-//Read file and put each line into Script lines starting at i, and return end index of the script
-int read_script (char *script, int i) { 
-    char line[MAX_USER_INPUT];
+//assumes all pages can be loaded at once for a command
+PCB *read_script (char *script, int pid) { 
+    char line[MAX_LINE_SIZE];
+    int len = 0;
+    //count number of lines to get length
     FILE *p = fopen(script, "rt");      // the program is in a file
-
-    if (p == NULL) { //file does not exist
-        return -1;
-    }
-
-    fgets(line, MAX_USER_INPUT - 1, p);
-   
     while (1) {
-        strcpy(lines->line[i], line); //copy each line into lines
-        memset(line, 0, sizeof(line)); //reset line to read in more memory
-        i++;
-
         if (feof(p)) {
             break;
         }
-        fgets(line, MAX_USER_INPUT - 1, p);
+        memset(line, 0, sizeof(line)); //reset line to read in more memory
+        fgets(line, MAX_LINE_SIZE - 1, p); 
+        len++;
     }
     fclose(p);
 
-    return i; //return end index of script
+    int *pagetable = malloc(PAGE_TABLE_SIZE * sizeof(int));
+    for (int i = 0; i < PAGE_TABLE_SIZE; i++) { //make all pagetable entries -1 to signify no 
+        pagetable[i] = -1;
+    }
+
+    PCB *pcb = PCB_init(pid, len, strdup(script), pagetable);
+
+    int pages = 2; //number of pages to read initially
+    int n = 0; //number of pages loaded for script
+    int err; //for errorcode of get_page
+
+    for (int i = 0; i < framestore->frame_n && n < pages && n < len/framestore->frame_size + 1; i++) { //go through each line or until necessary pages written
+        if (framestore->ownership[i] == NULL) { //found available page!
+            //add lines to page
+            get_page(pcb, n * framestore->frame_size, i);
+            add_MRU(i);
+            n++;
+        }
+    }
+    return pcb;
 }
 
-//given n scripts, load them into pcbs. return ending index. if background, leave empty space at front
+//given n scripts, fill in array of pcbs with their pcbs
 int load_scripts (char **scripts, int n, PCB **pcbs, int background) {
-    int start = 0;
-    int stop;
-    PCB *pcb;
+    for (int i = 0; i < n; i++) {
+        int found = 0;
+        for (int j = 0; j < i; j++) { //if same script dont reload into framestore
+            if (strcmp(scripts[i], scripts[j]) == 0) {
+                found = 1;
+                PCB *pcb = PCB_init(i, pcbs[j]->len, pcbs[j]->filename, pcbs[j]->pagetable);
+                pcbs[i] = pcb;
+                break;
+            }  
+        }
+        if (found) {
+            break;
+        }
+        PCB *pcb = read_script(scripts[i], i);
 
-    //go through scripts and read them into Script, then initialize PCBs for each script
-    
-    //give extra spot at front for background
-    int j = 0;
-
-    for (int i = j; i < n; i++) {
-
-        stop = read_script(scripts[i], start);
-
-        if (stop == -1) { //if file does not exist, clean up ReadyQueue and return error message
-            while (queue->head != NULL) {
-                pcb = remove_from_queue();
-                clean(pcb);
+        if (pcb == NULL) {
+            for (int j = 0; j < i; j++) {
+                clean(pcbs[j]);
             }
             return -1;
         }
 
-        if (background) { //keep extra space
-            pcb = PCB_init(i + 1, start, stop - start);
-            pcbs[i + 1] = pcb;
-        }
-        else {
-            pcb = PCB_init(i, start, stop - start);
-            pcbs[i] = pcb;
-        }
-        
-        start = stop; 
+        pcbs[i] = pcb;
     }
-    return stop;
+    return 0;
 }
 
 //only need n if running policy 1. Runs the scripts in the ready queue according to policy:
@@ -453,53 +445,43 @@ void scheduler (int policy, int n) {
     PCB *ptr;
     if (policy == 0) { //run in order of queue
         while (queue->head != NULL) {
-            run_PCB(queue->head->len);
-            ptr = remove_from_queue();
-            clean(ptr);
+            ptr = run_PCB(queue->head->len);
+            if (ptr != NULL && ptr->page_fault) {
+                page_fault(ptr);
+                add_to_queue(ptr);
+            }
         }    
     }
     else if (policy == 1) { //switch jobs every n lines
-        int x;
-
         while (queue->head != NULL) { 
-            x = run_PCB(n);
-   
-            if (x == -1) { // process finished
-                ptr = remove_from_queue();
-                clean(ptr);
-            }
-            else { //move to next in queue and add recently run PCB to the back of the queue
-                ptr = queue->head;
-                queue->head = queue->head->next;
+            ptr = run_PCB(n);
+            if (ptr != NULL) { // if process unfinished, add recently run PCB to the back of the queue
+                if (ptr->page_fault) { // if page faulted, need to load new page
+                    page_fault(ptr);
+                }
                 add_to_queue(ptr);
             }
         }
     }
     else if (policy == 2) { //age every line
-        int x;
-        PCB* cur;
+        PCB *cur;
         int lower; //tracks if there is a lower jls in the queue
 
         while (queue->head != NULL) {
             lower = 0;
-            x = run_PCB(1); //run one line and remove from queue
+            cur = run_PCB(1); //run one line and remove from queue
 
-            ptr = queue->head->next;
-            while (ptr != NULL) { //age all jobs in queue except head
+            ptr = queue->head;
+            while (ptr != NULL && cur != NULL) { //age all jobs in queue except head
                 if (ptr->jls > 0) {
                     ptr->jls--;
-                    if (ptr->jls < queue->head->jls) { //easier heurestic but leave for now. checks if there is a prioritized process
+                    if (ptr->jls < cur->jls) { //easier heurestic but leave for now. checks if there is a prioritized process
                         lower = 1;
                     }
                 }
                 ptr = ptr->next;
             }
-            if (x == -1) { //if cur is done, get rid of it
-                cur = remove_from_queue();
-                clean(cur);
-            }
-            else if (lower == 1) { //insert cur back in according to ordering by JLS
-                cur = remove_from_queue();
+            if (lower == 1) { //insert cur back in according to ordering by JLS
                 ptr = queue->head;
                 while (ptr != NULL && ptr->next != NULL) { 
                     if (cur->jls < ptr->next->jls) {
@@ -507,9 +489,18 @@ void scheduler (int policy, int n) {
                     }
                     ptr = ptr->next;
                 }
-
                 insert_in_queue(cur, ptr);
+            }
+            else {
+                queue->head = cur;
+                if (cur->next == NULL) queue->tail = cur;
             }   
         }
     }
+}
+
+//helper min function returns minimum between two numbers
+int min(int a, int b) {
+    if (a < b) return a;
+    else return b;
 }
