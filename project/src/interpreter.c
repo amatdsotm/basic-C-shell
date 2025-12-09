@@ -129,9 +129,6 @@ int interpreter(char *command_args[], int args_size) {
         return exec(&command_args[1], args_size - 2, command_args[args_size - 1], 0);
 
     } else {
-        printf("this is the issue");
-        if (args_size > 0) printf("%s", command_args[0]);
-        else printf("mt");
         return badcommand();
     }
         
@@ -421,7 +418,7 @@ int load_scripts (char **scripts, int n, PCB **pcbs, int background) {
             }  
         }
         if (found) {
-            break;
+            continue;
         }
         PCB *pcb = read_script(scripts[i], i);
 

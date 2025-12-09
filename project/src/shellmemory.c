@@ -83,17 +83,17 @@ void clean(PCB *pcb) {
 }
 
 //reads next n lines of start of queue, or until end
-//removes PCB from start of queue and returns it, unless finished in which case returns NULL (and cleans pcb)
+//removes PCB from start of queue and returns it, unless finished in which case returns NULL (pcb only cleaned once pages all evicted)
 
 PCB *run_PCB (int n) { 
     PCB *pcb = remove_from_queue();
     int index;
     int page;
     int shift;
+    char *cmd;
 
     for (int i = 0; i < n; i++) { //for next n lines
         if (pcb->index >= pcb->len) { //if pcb finished
-            clean(pcb);
             return NULL;
         }
         //if index points to invalid entry in pagetable, it is a pagefault
@@ -105,13 +105,13 @@ PCB *run_PCB (int n) {
         page = pcb->pagetable[pcb->index/framestore->frame_size];
         shift = pcb->index % framestore->frame_size;
         index = page * framestore->frame_size + shift;
-        runInput(framestore->lines[index]); //run input
-
+        cmd = strdup(framestore->lines[index]);
+        parseInput(strdup(framestore->lines[index])); //run input
+        free(cmd);
         if (shift == 0) update_MRU(page);//update LRU
         pcb->index++;
     }
     if (pcb->index >= pcb->len) { //check if its done
-        clean(pcb);
         return NULL;
     }
     else return pcb;
@@ -210,19 +210,29 @@ int get_page(PCB *pcb, int index, int pagenumber) {
     return 0;
 }
 
-//clear out page at pagenumber, updating necessary pagetables and ownership
+//clear out page at pagenumber, updating necessary pagetables and ownership and cleaning if ready
 void evict_page(int pagenumber) {
     char *line;
     //update pagetable of corresponding pcb
+    
     PCB *pcb = framestore->ownership[pagenumber];
+    int needed = 0; //to see if it has any pages in framestore
+
     for (int i = 0; i < PAGE_TABLE_SIZE; i++) {
         if (pcb->pagetable[i] == pagenumber) {
             pcb->pagetable[i] = -1;
-            break;
+        }
+        else if (pcb->pagetable[i] != -1) {
+            needed = 1;
         }
     }
     framestore->ownership[pagenumber] = NULL;
 
+    //if pcb is done running and there are no more other pages in framestore, can run clean on it
+    if (pcb->index >= pcb->len && !needed) {
+        clean(pcb);
+    }
+    
     printf(" Victim page contents:\n\n");
     for (int i = 0; i < framestore->frame_size; i++) { //now can read page in
         line = framestore->lines[pagenumber * framestore->frame_size + i];
@@ -239,6 +249,7 @@ void page_fault(PCB *pcb) {
     for (int i = 0; i < framestore->frame_n; i++) { //look for free page!
         if (framestore->ownership[i] == NULL) {
             get_page(pcb, pcb->index, i);
+            add_MRU(i);
             printf("\n");
             return;
         }
@@ -247,6 +258,7 @@ void page_fault(PCB *pcb) {
     int page = get_LRU();
     evict_page(page);
     get_page(pcb, pcb->index, page);
+    add_MRU(page);
     pcb->page_fault = 0; 
     return;
 }
